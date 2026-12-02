@@ -12,9 +12,9 @@ provider "kybornos" {
 }
 
 resource "kybornos_vm" "web" {
-  count    = 5
-  hostname = "web${count.index}"
-  size     = "large"
+  count    = 3
+  hostname = "webapp${count.index}"
+  size     = "xlarge"
   public   = false
   autoinstall = {
     timezone = "Europe/Athens"
