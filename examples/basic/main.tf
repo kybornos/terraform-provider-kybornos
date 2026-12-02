@@ -12,9 +12,9 @@ provider "kybornos" {
 }
 
 resource "kybornos_vm" "web" {
-  count    = 2
-  hostname = "web${count.index}"
-  size     = "small"
+  count    = 3
+  hostname = "webapp${count.index}"
+  size     = "xlarge"
   public   = false
   autoinstall = {
     timezone = "Europe/Athens"
@@ -40,5 +40,5 @@ output "vm_ids" {
 }
 
 output "ip_addresses" {
-  value = kybornos_vm.web[*].interfaces[*].ip4
+  value = flatten(kybornos_vm.web[*].interfaces[*].ip4)
 }

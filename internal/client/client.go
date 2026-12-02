@@ -85,8 +85,29 @@ func New(endpoint, token string) (*Client, error) {
 	}
 	return &Client{BaseURL: strings.TrimRight(endpoint, "/"), Token: token, HTTP: &http.Client{Timeout: 30 * time.Second}}, nil
 }
+
+type APIError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf(
+		"KYBORNOS API HTTP %d: %s",
+		e.StatusCode, e.Body,
+	)
+}
+
+func IsNotFound(err error) bool {
+	var apiErr *APIError
+
+	return errors.As(err, &apiErr) &&
+		apiErr.StatusCode == http.StatusNotFound
+}
+
 func (c *Client) request(ctx context.Context, method, path string, payload any, out any) error {
 	var body io.Reader
+
 	if payload != nil {
 		b, err := json.Marshal(payload)
 		if err != nil {
@@ -94,30 +115,38 @@ func (c *Client) request(ctx context.Context, method, path string, payload any, 
 		}
 		body = bytes.NewReader(b)
 	}
+
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
 	if err != nil {
 		return err
 	}
+
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/json")
+
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return err
 	}
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := http.StatusText(resp.StatusCode)
+
 		var apiErr struct {
 			Error   string `json:"error"`
 			Message string `json:"message"`
 		}
+
 		if json.Unmarshal(b, &apiErr) == nil {
 			if apiErr.Message != "" {
 				msg = apiErr.Message
@@ -125,18 +154,26 @@ func (c *Client) request(ctx context.Context, method, path string, payload any, 
 				msg = apiErr.Error
 			}
 		}
-		return &Error{Status: resp.StatusCode, Message: msg}
+
+		return &APIError{
+			StatusCode: resp.StatusCode,
+			Body:       msg,
+		}
 	}
+
 	if out != nil {
 		if len(b) == 0 {
 			return errors.New("empty API response")
 		}
+
 		if err := json.Unmarshal(b, out); err != nil {
 			return fmt.Errorf("decode API response: %w", err)
 		}
 	}
+
 	return nil
 }
+
 func (c *Client) Create(ctx context.Context, hostname, size string, public bool, encrypt string, autodisk_template *bool, autoinstall map[string]any, srvTags []map[string]any) (VM, error) {
 	var result DeployResponse
 
@@ -199,4 +236,34 @@ func (c *Client) Get(ctx context.Context, id string) (VM, error) {
 
 func (c *Client) Delete(ctx context.Context, id string) error {
 	return c.request(ctx, http.MethodPost, "/v1/vms/"+url.PathEscape(id)+"/destroy", nil, nil)
+}
+
+func (c *Client) WaitDeleted(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		_, err := c.Get(ctx, id)
+
+		if IsNotFound(err) {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf(
+				"timed out waiting for VM %s destruction: %w",
+				id, ctx.Err(),
+			)
+
+		case <-ticker.C:
+		}
+	}
 }

@@ -438,17 +438,23 @@ func (r *VMResource) Update(_ context.Context, _ resource.UpdateRequest, resp *r
 }
 func (r *VMResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var m vmModel
+
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.c.Delete(ctx, m.ID.ValueString())
-	if err != nil {
-		var apiErr *client.Error
-		if errors.As(err, &apiErr) && apiErr.Status == 404 {
-			return
-		}
-		resp.Diagnostics.AddError("Delete VM failed", err.Error())
+
+	id := m.ID.ValueString()
+
+	if err := r.c.Delete(ctx, id); err != nil {
+		resp.Diagnostics.AddError("Destroy VM failed", err.Error())
+		return
+	}
+
+	// Wait for asynchronous destruction to complete.
+	if err := r.c.WaitDeleted(ctx, id); err != nil {
+		resp.Diagnostics.AddError("VM destruction incomplete", err.Error())
+		return
 	}
 }
 func (r *VMResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
